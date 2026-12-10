@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Open Library | Khushboo Nazir</title>
+  <!-- Light unless the visitor previously chose dark (runs before paint) -->
+  <script>try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}</script>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><h1>The Open Library</h1><p>Khushboo Nazir</p></div>
+    <input id="search" type="search" placeholder="Search title, author or category" aria-label="Search books">
+    <span id="count" aria-live="polite"></span>
+    <button id="theme" class="icon" aria-label="Toggle theme"></button>
+  </header>
+
+  <nav id="pills" aria-label="Categories"></nav>
+  <main id="library"></main>
+  <p id="empty" hidden>No books match. Try another title, author or category.</p>
+
+  <div id="reader" role="dialog" aria-modal="true" aria-label="Book reader" hidden>
+    <div class="bar">
+      <button id="close">Back to shelf</button>
+      <strong id="rtitle"></strong>
+      <button id="zoom" aria-pressed="false">Zoom in</button>
+    </div>
+    <div id="stage"><p id="status"></p><div id="bookHost"></div></div>
+    <div class="bar center">
+      <button id="prev">Previous</button>
+      <span id="pageNo"></span>
+      <button id="next">Next</button>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/page-flip@2.0.7/dist/js/page-flip.browser.js"></script>
+  <script src="books.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
