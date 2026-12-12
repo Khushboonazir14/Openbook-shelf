@@ -1,4 +1,11 @@
-const $ = (s) => document.querySelector(s);
+/* =====================================================================
+   The Open Library: app.js
+   Needs titles.js and books.js loaded first (see index.html).
+   ===================================================================== */
+'use strict';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const make = (tag, cls, text) => {
   const el = document.createElement(tag);
   if (cls) el.className = cls;
@@ -9,6 +16,224 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} }
 };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const synth = window.speechSynthesis;
+
+/* ---------- Theme (both toggles) ---------- */
+const htmlEl = document.documentElement;
+const paintTheme = () => $$('.theme-btn').forEach((b) => { b.textContent = htmlEl.dataset.theme === 'dark' ? '☀︎' : '☾'; });
+$$('.theme-btn').forEach((b) => {
+  b.onclick = () => {
+    htmlEl.dataset.theme = htmlEl.dataset.theme === 'dark' ? 'light' : 'dark';
+    store.set('theme', htmlEl.dataset.theme);
+    paintTheme();
+  };
+});
+paintTheme();
+
+/* ---------- Speech helpers (shared by epigraph + reader) ---------- */
+function pickVoice() { // clearest English voice the browser offers
+  const score = (v) => (/natural|neural|online/i.test(v.name) ? 4 : 0) +
+    (/google|samantha|daniel|aria|jenny|libby|sonia/i.test(v.name) ? 2 : 0) + (/^en-(us|gb)/i.test(v.lang) ? 1 : 0);
+  return synth.getVoices().filter((v) => /^en/i.test(v.lang)).sort((x, y) => score(y) - score(x))[0] || null;
+}
+function say(text, rate, onend) {
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = pickVoice();
+  u.lang = u.voice?.lang || 'en-US';
+  u.rate = rate;
+  if (onend) u.onend = onend;
+  synth.speak(u);
+}
+// Short chunks stop Chrome from cutting off long utterances
+const chunk = (text) => (text.match(/[^.!?]+[.!?]*\s*/g) || [text]).reduce((out, s) => {
+  if (out.length && (out[out.length - 1] + s).length < 220) out[out.length - 1] += s; else out.push(s);
+  return out;
+}, []);
+
+/* ---------- Views: Landing <-> Library ---------- */
+const landing = $('#landing');
+const library = $('#library');
+let view = 'landing';
+
+function show(next, animate = true) {
+  if (next === view) return;
+  view = next;
+  const instant = !animate || reduceMotion;
+  if (next === 'library') {
+    const swap = () => {
+      landing.hidden = true; landing.classList.remove('leaving');
+      library.hidden = false;
+      document.body.classList.remove('on-landing');
+      window.scrollTo(0, 0);
+      if (!instant) { library.classList.add('entering'); setTimeout(() => library.classList.remove('entering'), 700); }
+    };
+    if (instant) swap(); else { landing.classList.add('leaving'); setTimeout(swap, 440); }
+  } else {
+    closeReader(false);
+    setAmbience('off');
+    library.hidden = true;
+    landing.hidden = false;
+    document.body.classList.add('on-landing');
+    window.scrollTo(0, 0);
+  }
+}
+function go(next) {
+  if (next === view) return;
+  history.pushState(null, '', next === 'library' ? '#library' : location.pathname + location.search);
+  show(next);
+}
+$('#enter').onclick = () => go('library');
+$('#home').onclick = () => go('landing');
+addEventListener('popstate', () => show(location.hash === '#library' ? 'library' : 'landing'));
+// Opening the page directly at #library skips the landing
+if (location.hash === '#library') {
+  landing.hidden = true; library.hidden = false; view = 'library';
+} else {
+  document.body.classList.add('on-landing');
+}
+
+/* ---------- Epigraph "Listen" ---------- */
+let quoting = false;
+if (synth) {
+  const btn = $('#listen');
+  const paint = () => { btn.textContent = quoting ? 'Stop 🔊' : 'Listen 🔊'; };
+  btn.onclick = () => {
+    synth.cancel();
+    quoting = !quoting;
+    paint();
+    if (quoting) {
+      const text = $('#epigraph').textContent.replace(/[“”"]/g, '').trim() + ' Nahj al-Balagha.';
+      say(text, 0.92, () => { quoting = false; paint(); });
+    }
+  };
+} else { $('#listen').hidden = true; }
+
+/* ---------- Library data ---------- */
+const LIMIT = 5; // books shown per shelf before "Show all"
+const fold = (s) => String(s).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const norm = (s) => s.toLowerCase().replace(/[^a-z0-9&]+/g, ' ').trim(); // "Self-Help" == "Self Help"
+
+// Clean titles/authors here too, so the page is tidy even if books.js is stale
+const LIBRARY = BOOKS.map((b) => {
+  const r = Titles.resolve(b.pdfPath);
+  return { ...b, title: r.title || b.title, author: r.author || b.author || '' };
+});
+
+const PRIORITY = ['Self Help', 'Science', 'Psychology & Human Behaviour', 'Philosophy & Critical Thinking', 'Fiction',
+  'Filmmaking', 'Graphic Design, Colour Theory & Visual Communication', 'Writing'].map(norm);
+const rank = (c) => { const i = PRIORITY.indexOf(norm(c)); return i < 0 ? PRIORITY.length : i; };
+const ORDERED = [...new Set(LIBRARY.map((b) => b.category))]
+  .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)); // listed order first, the rest A to Z
+
+const TONES = 6;
+function coverEl(book, tone) {
+  const cover = make('span', 'cover');
+  cover.dataset.tone = tone;
+  const face = make('span', 'face');
+  face.append(make('b', '', book.title), make('small', '', book.author));
+  cover.append(face);
+  return cover;
+}
+
+/* ---------- Shelves ---------- */
+const plural = (n) => `${n} ${n === 1 ? 'book' : 'books'}`;
+const sortKey = (t) => t.toLowerCase().replace(/^(the|a|an)\s+/, '');
+const rows = ORDERED.map((category, r) => {
+  const section = make('section', 'row');
+  const head = make('div', 'head');
+  const meta = make('span', 'meta');
+  const toggle = make('button', 'toggle');
+  toggle.type = 'button';
+  head.append(make('h2', '', category), meta, toggle);
+  const shelf = make('div', 'shelf');
+  section.append(head, shelf);
+  $('#shelves').append(section);
+
+  const items = LIBRARY.filter((b) => b.category === category)
+    .sort((a, b) => sortKey(a.title).localeCompare(sortKey(b.title)))
+    .map((book, i) => {
+      const el = make('button', 'book');
+      el.type = 'button';
+      el.setAttribute('aria-label', `Read ${book.title}${book.author ? ` by ${book.author}` : ''}`);
+      el.append(coverEl(book, (r * 2 + i) % TONES)); // neighbours never share a colour
+      el.onclick = () => openReader(book, el);
+      return { book, el, hay: fold(`${book.title} ${book.author} ${book.category}`) };
+    });
+
+  const row = { section, shelf, meta, toggle, items, head, expanded: false };
+  toggle.onclick = () => {
+    row.expanded = !row.expanded;
+    applyFilter();
+    if (!row.expanded) head.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+  };
+  return row;
+});
+
+function applyFilter() {
+  const tokens = fold($('#search').value.trim()).split(/\s+/).filter(Boolean);
+  const searching = tokens.length > 0;
+  let total = 0;
+  rows.forEach((row) => {
+    const matches = row.items.filter((it) => tokens.every((t) => it.hay.includes(t)));
+    const shown = searching || row.expanded ? matches : matches.slice(0, LIMIT);
+    row.shelf.replaceChildren(...shown.map((it) => it.el));
+    row.section.hidden = !matches.length;
+    row.meta.textContent = plural(matches.length);
+    const canToggle = !searching && matches.length > LIMIT;
+    row.toggle.hidden = !canToggle;
+    if (canToggle) {
+      row.toggle.textContent = row.expanded ? 'Show less' : `Show all (${matches.length} books) →`;
+      row.toggle.setAttribute('aria-expanded', row.expanded);
+    }
+    total += matches.length;
+  });
+  $('#count').textContent = searching ? `${plural(total)} found` : `${plural(total)} on the shelves`;
+  $('#empty').hidden = total > 0;
+}
+let searchTimer;
+$('#search').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(applyFilter, 150); };
+applyFilter();
+
+/* ---------- Ambience: real <audio loop> files ---------- */
+const AMB = {
+  rain: { el: $('#aRain'), file: 'rain.mp3' },
+  wind: { el: $('#aWind'), file: 'wind.mp3' }
+};
+const AMB_VOLUME = 0.6;
+const fades = new Map();
+function fade(el, to, ms, done) {
+  clearInterval(fades.get(el));
+  const from = el.volume, steps = 14;
+  let n = 0;
+  const id = setInterval(() => {
+    n++;
+    el.volume = Math.min(1, Math.max(0, from + (to - from) * n / steps));
+    if (n >= steps) { clearInterval(id); done?.(); }
+  }, ms / steps);
+  fades.set(el, id);
+}
+const paintAmb = (mode) => $$('#amb [data-amb]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.amb === mode));
+function ambNote(msg) { const n = $('#ambNote'); n.textContent = msg || ''; n.hidden = !msg; }
+
+async function setAmbience(mode) {
+  ambNote('');
+  for (const [key, { el }] of Object.entries(AMB)) {
+    if (key !== mode && !el.paused) fade(el, 0, 500, () => el.pause());
+  }
+  paintAmb(mode);
+  if (mode === 'off') return;
+  const { el, file } = AMB[mode];
+  try {
+    el.volume = 0;
+    await el.play();
+    fade(el, AMB_VOLUME, 800);
+  } catch {
+    paintAmb('off');
+    ambNote(`The ${mode} sound isn't available yet. Add your own file at assets/audio/${file} and refresh.`);
+  }
+}
+$$('#amb [data-amb]').forEach((b) => { b.onclick = () => setAmbience(b.dataset.amb); });
 
 /* ---------- PDF.js (loaded once, on demand) ---------- */
 const CDN = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/';
@@ -23,297 +248,185 @@ async function openPdf(url, extra = {}) {
     standardFontDataUrl: CDN + 'standard_fonts/', ...extra
   });
 }
-async function pageToBlob(doc, num, width) {
-  const page = await doc.getPage(num);
-  const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
-  const canvas = make('canvas');
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
-  await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-  const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.88));
-  canvas.width = canvas.height = 0; // release memory
-  page.cleanup();
-  return blob;
-}
-
-/* ---------- CoverExtractor: page 1 -> IndexedDB ---------- */
-const CoverExtractor = (() => {
-  const db = new Promise((res) => {
-    try {
-      const r = indexedDB.open('open-library', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('covers');
-      r.onsuccess = () => res(r.result);
-      r.onerror = () => res(null);
-    } catch { res(null); }
-  });
-  async function idb(mode, action) {
-    const d = await db;
-    if (!d) return null;
-    return new Promise((res) => {
-      const r = action(d.transaction('covers', mode).objectStore('covers'));
-      r.onsuccess = () => res(r.result);
-      r.onerror = () => res(null);
-    });
-  }
-  async function extract(path) {
-    let task;
-    try {
-      task = await openPdf(path, { disableAutoFetch: true, disableStream: true });
-      const blob = await pageToBlob(await task.promise, 1, 360);
-      await idb('readwrite', (s) => s.put(blob, path));
-      return blob;
-    } catch { return null; } // missing PDF: keep typographic cover
-    finally { task?.destroy(); }
-  }
-  // Max two extractions at a time
-  const queue = [];
-  let active = 0;
-  function pump() {
-    while (active < 2 && queue.length) {
-      const { path, done } = queue.shift();
-      active++;
-      extract(path).then(done).finally(() => { active--; pump(); });
-    }
-  }
-  return {
-    async get(path) {
-      return (await idb('readonly', (s) => s.get(path))) ||
-        new Promise((done) => { queue.push({ path, done }); pump(); });
-    }
-  };
-})();
-
-/* ---------- Shelves ---------- */
-const coverWatcher = new IntersectionObserver((entries) => {
-  entries.filter((e) => e.isIntersecting).forEach(async ({ target }) => {
-    coverWatcher.unobserve(target);
-    const blob = await CoverExtractor.get(target.dataset.pdf);
-    if (!blob) return;
-    const img = new Image();
-    img.alt = '';
-    img.src = URL.createObjectURL(blob);
-    img.onload = () => target.querySelector('.cover').replaceChildren(img);
-  });
-}, { rootMargin: '200px' });
-
-const rows = CATEGORIES.map((category) => {
-  const books = BOOKS.filter((b) => b.category === category);
-  const section = make('section', 'row');
-  const head = make('div', 'head');
-  const count = make('span');
-  head.append(make('h2', '', category), count);
-  const shelf = make('div', 'shelf');
-  const items = books.map((book) => {
-    const button = make('button', 'book');
-    button.dataset.pdf = book.pdfPath;
-    button.setAttribute('aria-label', `Read ${book.title} by ${book.author}`);
-    const cover = make('span', 'cover');
-    const fallback = make('span', 'fallback');
-    fallback.append(make('b', '', book.title), make('small', '', book.author));
-    cover.append(fallback);
-    button.append(cover);
-    button.onclick = () => pullOut(book, button);
-    shelf.append(button);
-    coverWatcher.observe(button);
-    return { book, button };
-  });
-  const ledge = make('div', 'ledge');
-  ledge.append(shelf);
-  section.append(head, ledge);
-  $('#library').append(section);
-  return { category, section, count, items };
-});
-
-/* ---------- Search and filter ---------- */
-let activeCategory = 'All';
-const plural = (n) => `${n} ${n === 1 ? 'book' : 'books'}`;
-function applyFilter() {
-  const q = $('#search').value.trim().toLowerCase();
-  let total = 0;
-  rows.forEach((row) => {
-    let n = 0;
-    row.items.forEach(({ book, button }) => {
-      const match = (activeCategory === 'All' || book.category === activeCategory) &&
-        `${book.title} ${book.author} ${book.category}`.toLowerCase().includes(q);
-      button.hidden = !match;
-      if (match) n++;
-    });
-    row.section.hidden = !n;
-    row.count.textContent = plural(n);
-    total += n;
-  });
-  $('#count').textContent = plural(total);
-  $('#empty').hidden = total > 0;
-}
-['All', ...CATEGORIES].forEach((name) => {
-  const pill = make('button', '', name);
-  pill.setAttribute('aria-pressed', name === 'All');
-  pill.onclick = () => {
-    activeCategory = name;
-    [...$('#pills').children].forEach((p) => p.setAttribute('aria-pressed', p === pill));
-    applyFilter();
-  };
-  $('#pills').append(pill);
-});
-$('#search').oninput = applyFilter;
-applyFilter();
-
-/* ---------- Theme ---------- */
-const root = document.documentElement;
-const paintToggle = () => { $('#theme').textContent = root.dataset.theme === 'dark' ? '☀︎' : '☾'; };
-$('#theme').onclick = () => {
-  root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
-  store.set('theme', root.dataset.theme);
-  paintToggle();
-};
-paintToggle();
-
-/* ---------- 3D pull-out ---------- */
-let flying = false;
-let opener = null;
-async function pullOut(book, button) {
-  if (flying) return;
-  flying = true;
-  opener = button;
-  const cover = button.querySelector('.cover');
-  const r = cover.getBoundingClientRect();
-  const flyer = cover.cloneNode(true);
-  flyer.classList.add('flyer');
-  Object.assign(flyer.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
-  document.body.append(flyer);
-  const x = innerWidth / 2 - r.left - r.width / 2;
-  const y = innerHeight / 2 - r.top - r.height / 2;
-  const scale = Math.min((innerHeight * 0.75) / r.height, (innerWidth * 0.8) / r.width);
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  await flyer.animate([
-    { transform: 'none' },
-    { transform: 'perspective(1200px) translateY(-16px) scale(1.1)', offset: 0.25 },
-    { transform: `perspective(1200px) translate(${x}px, ${y}px) scale(${scale}) rotateY(-18deg)` }
-  ], { duration: still ? 1 : 650, easing: 'cubic-bezier(.3,.7,.2,1)', fill: 'forwards' }).finished;
-  openReader(book);
-  flyer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 250, fill: 'forwards' })
-    .finished.then(() => { flyer.remove(); flying = false; });
-}
 
 /* ---------- Reader ---------- */
 let reader = null; // state of the open book
+const pageKey = (book) => `lastpage:${book.id}`;
 
-async function openReader(book) {
-  closeReader();
-  const state = reader = { book, urls: new Map(), busy: new Set() };
+async function openReader(book, opener) {
+  closeReader(false);
+  const state = reader = { book, opener, page: 1, total: 0, token: 0, renderTask: null };
   $('#reader').hidden = false;
   document.body.style.overflow = 'hidden';
-  $('#rtitle').textContent = book.title;
+  $('#rtitle').textContent = book.author ? `${book.title}, ${book.author}` : book.title;
   $('#status').textContent = 'Opening book…';
-  $('#pageNo').textContent = '';
+  $('#sheet').replaceChildren();
+  $('#pageIn').value = '';
+  $('#pageTotal').textContent = '–';
+  $('#note').textContent = '';
+  $('#dl').href = encodeURI(book.pdfPath);
+  $('#dl').download = book.pdfPath.split('/').pop();
   $('#close').focus();
+  paintTts();
   try {
     state.task = await openPdf(book.pdfPath, { disableAutoFetch: true, disableStream: true });
     state.doc = await state.task.promise;
-    const first = (await state.doc.getPage(1)).getViewport({ scale: 1 });
     if (reader !== state) return state.task.destroy(); // closed while loading
-
-    const single = innerWidth < 768;
-    const ratio = first.width / first.height;
-    const stage = $('#stage');
-    const maxW = (stage.clientWidth - 24) / (single ? 1 : 2);
-    const height = Math.floor(Math.min(stage.clientHeight - 24, maxW / ratio));
-    const width = Math.floor(height * ratio);
-    state.renderWidth = width * Math.min(devicePixelRatio, 2) * 1.25;
-
+    state.total = state.doc.numPages;
+    $('#pageTotal').textContent = state.total;
+    $('#pageIn').max = state.total;
     $('#status').textContent = '';
-    $('#bookHost').style.width = `${single ? width : width * 2}px`;
-    const block = make('div');
-    $('#bookHost').append(block);
-    // Empty page shells are cheap; pixels are added lazily
-    state.pages = Array.from({ length: state.doc.numPages }, () => make('div', 'page'));
-    block.append(...state.pages);
-
-    const saved = Number(store.get(`bookmark:${book.id}`)) || 0;
-    state.flip = new St.PageFlip(block, {
-      width, height, size: 'fixed', showCover: true, usePortrait: true,
-      startPage: Math.min(saved, state.doc.numPages - 1),
-      maxShadowOpacity: 0.35, flippingTime: 700, mobileScrollSupport: false
-    });
-    state.flip.loadFromHTML(state.pages);
-    state.flip.on('flip', (e) => showPage(state, e.data));
-    showPage(state, state.flip.getCurrentPageIndex());
+    goTo(Number(store.get(pageKey(book))) || 1);
   } catch (err) {
     console.error(err);
     if (reader === state) {
-      $('#status').textContent = `This book could not be opened. Check that the file exists at ${book.pdfPath}.`;
+      $('#status').textContent = `This book could not be opened. Check that the file exists at ${book.pdfPath} (and that you are running a local server, not opening index.html directly).`;
     }
   }
 }
 
-// Keep current spread ±2 pages rendered; free everything else
-function showPage(state, index) {
-  state.index = index;
-  store.set(`bookmark:${state.book.id}`, index);
-  $('#pageNo').textContent = `Page ${index + 1} of ${state.doc.numPages}`;
-  const wanted = (i) => i >= state.index - 2 && i <= state.index + 3;
-
-  state.urls.forEach((url, i) => {
-    if (wanted(i)) return;
-    state.pages[i].replaceChildren();
-    URL.revokeObjectURL(url);
-    state.urls.delete(i);
-  });
-  [0, 1, -1, 2, -2, 3].map((d) => index + d).forEach(async (i) => {
-    if (!state.pages[i] || state.urls.has(i) || state.busy.has(i)) return;
-    state.busy.add(i);
-    try {
-      const blob = await pageToBlob(state.doc, i + 1, state.renderWidth);
-      if (reader === state && wanted(i)) {
-        // <img> survives StPageFlip's page cloning on mobile; a <canvas> would turn blank
-        const img = new Image();
-        img.alt = `Page ${i + 1}`;
-        img.draggable = false;
-        img.src = URL.createObjectURL(blob);
-        state.urls.set(i, img.src);
-        state.pages[i].replaceChildren(img);
-      }
-    } catch (err) { if (reader === state) console.error(err); }
-    state.busy.delete(i);
-  });
+function goTo(n) {
+  const s = reader;
+  if (!s?.doc) return;
+  s.page = Math.min(s.total, Math.max(1, Math.round(Number(n)) || 1));
+  $('#pageIn').value = s.page;
+  store.set(pageKey(s.book), s.page);
+  if (tts.on) readCurrent(); else synth?.cancel();
+  render(true);
 }
 
-function closeReader() {
+async function render(resetScroll) {
+  const s = reader;
+  if (!s?.doc) return;
+  const token = ++s.token;
+  try { s.renderTask?.cancel(); } catch {}
+  try {
+    const page = await s.doc.getPage(s.page);
+    if (reader !== s || token !== s.token) return;
+    const stage = $('#stage');
+    const cssWidth = Math.max(240, Math.min(stage.clientWidth - 32, 900));
+    const base = page.getViewport({ scale: 1 });
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const vp = page.getViewport({ scale: (cssWidth / base.width) * dpr });
+    const canvas = make('canvas');
+    canvas.width = Math.floor(vp.width);
+    canvas.height = Math.floor(vp.height);
+    canvas.style.width = `${Math.floor(vp.width / dpr)}px`;
+    canvas.style.height = `${Math.floor(vp.height / dpr)}px`;
+    s.renderTask = page.render({ canvasContext: canvas.getContext('2d'), viewport: vp });
+    await s.renderTask.promise;
+    if (reader !== s || token !== s.token) return;
+    $('#sheet').replaceChildren(canvas);
+    if (resetScroll) stage.scrollTop = 0;
+    page.cleanup();
+  } catch (err) {
+    if (err?.name === 'RenderingCancelledException') return;
+    console.error(err);
+    if (reader === s) $('#note').textContent = 'Could not draw this page.';
+  }
+}
+
+function closeReader(restoreFocus = true) {
   if (!reader) return;
-  reader.flip?.destroy();
-  reader.task?.destroy();
-  reader.urls.forEach((url) => URL.revokeObjectURL(url));
+  const s = reader;
+  stopSpeech();
+  try { s.renderTask?.cancel(); } catch {}
+  s.task?.destroy();
   reader = null;
-  $('#bookHost').replaceChildren();
+  $('#sheet').replaceChildren();
+  $('#status').textContent = '';
   $('#reader').hidden = true;
-  $('#reader').classList.remove('zoomed');
-  $('#zoom').textContent = 'Zoom in';
-  $('#zoom').setAttribute('aria-pressed', false);
   document.body.style.overflow = '';
+  if (restoreFocus) s.opener?.focus?.();
 }
-const exit = () => { closeReader(); opener?.focus(); };
 
-$('#close').onclick = exit;
-$('#prev').onclick = () => reader?.flip?.flipPrev();
-$('#next').onclick = () => reader?.flip?.flipNext();
-$('#zoom').onclick = () => {
-  const on = $('#reader').classList.toggle('zoomed');
-  $('#zoom').textContent = on ? 'Zoom out' : 'Zoom in';
-  $('#zoom').setAttribute('aria-pressed', on);
-};
+$('#close').onclick = () => closeReader();
+$('#prev').onclick = () => reader && goTo(reader.page - 1);
+$('#next').onclick = () => reader && goTo(reader.page + 1);
+function jump() {
+  if (!reader?.doc) return;
+  const n = parseInt($('#pageIn').value, 10);
+  if (Number.isNaN(n)) { $('#pageIn').value = reader.page; return; }
+  goTo(n);
+}
+$('#go').onclick = jump;
+$('#pageIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); jump(); } });
+$('#pageIn').addEventListener('focus', (e) => e.target.select());
+
 addEventListener('keydown', (e) => {
   if (!reader) return;
-  if (e.key === 'Escape') exit();
-  if (e.key === 'ArrowRight') reader.flip?.flipNext();
-  if (e.key === 'ArrowLeft') reader.flip?.flipPrev();
+  if (e.key === 'Escape') return closeReader();
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); goTo(reader.page + 1); }
+  if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); goTo(reader.page - 1); }
 });
 
-// Rebuild the spread when the width changes (rotation, window resize)
-let lastWidth = innerWidth, timer;
-addEventListener('resize', () => {
-  clearTimeout(timer);
-  timer = setTimeout(() => {
-    if (reader && innerWidth !== lastWidth) openReader(reader.book);
-    lastWidth = innerWidth;
-  }, 300);
-});
+let resizeTimer;
+addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => render(false), 200); });
+
+/* Paper mode: Light / Sepia / Dark (remembered) */
+const PAPER = ['light', 'sepia', 'dark'];
+const legacy = { paper: 'light', night: 'dark' };
+function setPaper(mode) {
+  $('#reader').dataset.rt = mode;
+  $$('#rtheme [data-rt]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.rt === mode));
+  store.set('paper', mode);
+}
+$$('#rtheme [data-rt]').forEach((b) => { b.onclick = () => setPaper(b.dataset.rt); });
+{
+  const saved = store.get('paper') || legacy[store.get('rt')];
+  setPaper(PAPER.includes(saved) ? saved : 'light');
+}
+
+/* ---------- Read aloud: current page ---------- */
+const tts = { on: false, paused: false, rate: 1, gen: 0 };
+
+function paintTts() {
+  $('#tts').textContent = tts.on && !tts.paused ? 'Pause 🎧' : 'Listen 🎧';
+  $('#speed').textContent = tts.rate === 1 ? '1x' : '1.25x';
+}
+function stopSpeech(note = '') {
+  tts.gen++; tts.on = tts.paused = false;
+  synth?.cancel();
+  $('#note').textContent = note;
+  paintTts();
+}
+async function readCurrent() {
+  const s = reader;
+  if (!s?.doc) return;
+  const gen = ++tts.gen;
+  synth.cancel();
+  synth.resume(); // clears a stuck pause in some browsers
+  tts.paused = false;
+  paintTts();
+  let text = '';
+  try {
+    const content = await (await s.doc.getPage(s.page)).getTextContent();
+    text = content.items.map((t) => t.str).join(' ');
+  } catch (err) { console.error(err); }
+  if (gen !== tts.gen || reader !== s) return;
+  text = text.replace(/\s+/g, ' ').trim();
+  if (!text) return stopSpeech('No readable text on this page (it may be a scanned image).');
+  $('#note').textContent = '';
+  const parts = chunk(text);
+  parts.forEach((part, k) => say(part, tts.rate, k < parts.length - 1 ? null : () => {
+    if (gen !== tts.gen) return;
+    if (s.page >= s.total) stopSpeech(); else goTo(s.page + 1); // carry on to the next page
+  }));
+}
+if (synth) {
+  $('#tts').onclick = () => {
+    if (!reader?.doc) return;
+    if (!tts.on) { tts.on = true; paintTts(); readCurrent(); }
+    else if (tts.paused) { tts.paused = false; synth.resume(); paintTts(); }
+    else { tts.paused = true; synth.pause(); paintTts(); }
+  };
+  $('#speed').onclick = () => {
+    tts.rate = tts.rate === 1 ? 1.25 : 1;
+    paintTts();
+    if (tts.on && reader?.doc) readCurrent();
+  };
+} else {
+  $('#tts').hidden = $('#speed').hidden = true;
+}
+paintTts();

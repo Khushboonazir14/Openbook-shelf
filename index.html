@@ -3,40 +3,117 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>The Open Library | Khushboo Nazir</title>
-  <!-- Light unless the visitor previously chose dark (runs before paint) -->
-  <script>try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}</script>
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+  <title>The Awakening Library</title>
+  <meta name="description" content="A quiet sanctuary of books on science, mind, design, and craft.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,500&family=Playfair+Display:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <script>try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
 <body>
+
+<!-- ============ VIEW 1: ENTRY LANDING ============ -->
+<section id="landing" class="landing" aria-label="Welcome">
   <header class="top">
-    <div class="brand"><h1>The Open Library</h1><p>Khushboo Nazir</p></div>
-    <input id="search" type="search" placeholder="Search title, author or category" aria-label="Search books">
-    <span id="count" aria-live="polite"></span>
-    <button id="theme" class="icon" aria-label="Toggle theme"></button>
+    <div class="brand">
+      <b>The Awakening Library</b>
+      <small>Khadimat ul Qaim (ajtf)</small>
+    </div>
+    <button class="icon theme-btn" type="button" aria-label="Toggle light and dark theme"></button>
   </header>
 
-  <nav id="pills" aria-label="Categories"></nav>
-  <main id="library"></main>
-  <p id="empty" hidden>No books match. Try another title, author or category.</p>
-
-  <div id="reader" role="dialog" aria-modal="true" aria-label="Book reader" hidden>
-    <div class="bar">
-      <button id="close">Back to shelf</button>
-      <strong id="rtitle"></strong>
-      <button id="zoom" aria-pressed="false">Zoom in</button>
-    </div>
-    <div id="stage"><p id="status"></p><div id="bookHost"></div></div>
-    <div class="bar center">
-      <button id="prev">Previous</button>
-      <span id="pageNo"></span>
-      <button id="next">Next</button>
-    </div>
+  <!-- Decorative books: outer edges only, never behind the centre column -->
+  <div class="decos" aria-hidden="true">
+    <div class="deco l1"><span class="cover" data-tone="2"><span class="face"><b>Meditations</b><small>Marcus Aurelius</small></span></span></div>
+    <div class="deco l2"><span class="cover" data-tone="0"><span class="face"><b>Cosmos</b><small>Carl Sagan</small></span></span></div>
+    <div class="deco l3"><span class="cover" data-tone="4"><span class="face"><b>Thinking with Type</b><small>Ellen Lupton</small></span></span></div>
+    <div class="deco r1"><span class="cover" data-tone="3"><span class="face"><b>Sophie's World</b><small>Jostein Gaarder</small></span></span></div>
+    <div class="deco r2"><span class="cover" data-tone="5"><span class="face"><b>In the Blink of an Eye</b><small>Walter Murch</small></span></span></div>
+    <div class="deco r3"><span class="cover" data-tone="1"><span class="face"><b>Bird by Bird</b><small>Anne Lamott</small></span></span></div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/page-flip@2.0.7/dist/js/page-flip.browser.js"></script>
-  <script src="books.js"></script>
-  <script src="app.js"></script>
+  <main class="hero">
+    <h1 class="rise" style="--i:0">The Awakening Library</h1>
+    <p class="sub rise" style="--i:1">A quiet sanctuary of books on science, mind, design, Philosophy and Religion. Curated for those who prefer depth over noise.</p>
+    <figure class="epi rise" style="--i:2">
+      <blockquote id="epigraph">“The sight of the eye is limited, while the sight of the intellect encompasses what is hidden.”</blockquote>
+      <figcaption>
+        <span>— <b>Nahj al-Balagha</b></span>
+        <button id="listen" class="ghost" type="button">Listen 🔊</button>
+      </figcaption>
+    </figure>
+    <button id="enter" class="cta rise" style="--i:3" type="button">Enter the Library →</button>
+  </main>
+</section>
+
+<!-- ============ VIEW 2: THE LIBRARY ============ -->
+<section id="library" class="library" aria-label="Library" hidden>
+  <header class="lib-top">
+    <div class="lib-left">
+      <button id="home" class="pill" type="button">← Home</button>
+      <div class="brand brand-sm"><b>The Awakening Library</b><small>Khadimat ul Qaim (ajtf)</small></div>
+    </div>
+    <input id="search" type="search" placeholder="Search title, author or category…" aria-label="Search books" autocomplete="off">
+    <div class="lib-right">
+      <div class="seg" id="amb" role="group" aria-label="Ambience">
+        <span class="seg-label">Ambience</span>
+        <button type="button" data-amb="rain" aria-pressed="false">Rain</button>
+        <button type="button" data-amb="wind" aria-pressed="false">Wind</button>
+        <button type="button" data-amb="off" aria-pressed="true">Off</button>
+      </div>
+      <button class="icon theme-btn" type="button" aria-label="Toggle light and dark theme"></button>
+    </div>
+  </header>
+  <p id="ambNote" class="amb-note" role="status" hidden></p>
+
+  <main class="shelves-wrap">
+    <p id="count" class="count"></p>
+    <div id="shelves"></div>
+    <p id="empty" class="empty" hidden>No books match your search.</p>
+  </main>
+  <footer class="foot">The Awakening Library · Khadimat ul Qaim (ajtf)</footer>
+</section>
+
+<audio id="aRain" src="assets/audio/rain.mp3" loop preload="none"></audio>
+<audio id="aWind" src="assets/audio/wind.mp3" loop preload="none"></audio>
+
+<!-- ============ READER MODAL ============ -->
+<div id="reader" class="reader" data-rt="light" role="dialog" aria-modal="true" aria-labelledby="rtitle" hidden>
+  <header class="r-top">
+    <h2 id="rtitle"></h2>
+    <button id="close" class="pill" type="button">Close ✕</button>
+  </header>
+  <div class="r-tools">
+    <div class="r-group pager">
+      <button id="prev" type="button" aria-label="Previous page">←</button>
+      <label class="jump">Page
+        <input id="pageIn" type="number" min="1" step="1" inputmode="numeric" aria-label="Page number">
+        of <span id="pageTotal">–</span>
+      </label>
+      <button id="go" type="button">Go</button>
+      <button id="next" type="button" aria-label="Next page">→</button>
+    </div>
+    <div class="r-group">
+      <button id="tts" type="button">Listen 🎧</button>
+      <button id="speed" type="button" aria-label="Reading speed">1x</button>
+      <a id="dl" class="pill" href="#" download>Download PDF ↓</a>
+    </div>
+    <div class="seg" id="rtheme" role="group" aria-label="Paper mode">
+      <button type="button" data-rt="light" aria-pressed="true">Light</button>
+      <button type="button" data-rt="sepia" aria-pressed="false">Sepia</button>
+      <button type="button" data-rt="dark" aria-pressed="false">Dark</button>
+    </div>
+    <span id="note" role="status"></span>
+  </div>
+  <div id="stage">
+    <div id="sheet"></div>
+    <p id="status"></p>
+  </div>
+</div>
+
+<script src="titles.js"></script>
+<script src="books.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
